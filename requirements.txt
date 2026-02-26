@@ -4,3 +4,5 @@ opencv-python
 ultralytics
 python-multipart
 numpy
+twilio 
+python-dotenv

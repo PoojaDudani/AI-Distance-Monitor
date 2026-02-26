@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Vision | Distance Analytics</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background: #020617; min-height: 100vh; color: white; }
+        .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        .status-pulse { animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    </style>
+</head>
+<body class="p-8">
+    <div class="max-w-6xl mx-auto">
+        <header class="flex justify-between items-center mb-8">
+            <div>
+                <h1 class="text-3xl font-bold text-blue-400">AI Distance Monitor</h1>
+                <p class="text-slate-400 text-sm italic">Proximity detection system</p>
+            </div>
+            <button onclick="downloadLogs()" class="px-4 py-2 glass rounded-lg text-xs font-bold hover:bg-slate-800 transition text-blue-300 border-blue-500/30 border">
+                <i class="fas fa-download mr-2"></i> Download History
+            </button>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div class="lg:col-span-4 space-y-6">
+                <section class="glass p-6 rounded-2xl shadow-xl">
+                    <h2 class="text-lg font-semibold mb-6 flex items-center gap-2 text-blue-300"><i class="fas fa-cog"></i> Controls</h2>
+                    <div class="space-y-4">
+                        <input type="file" id="videoInput" class="hidden" accept="video/*">
+                        <label for="videoInput" class="flex flex-col items-center justify-center w-full p-6 border-2 border-dashed border-slate-700 rounded-xl cursor-pointer hover:border-blue-500 transition-all">
+                            <span id="fileName" class="text-xs text-slate-400">Select Video File</span>
+                        </label>
+                        <input type="number" id="threshold" value="10" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-3 outline-none focus:border-blue-500" placeholder="Threshold (Meters)">
+                        <button onclick="startAnalysis()" class="w-full bg-blue-600 hover:bg-blue-500 font-bold py-4 rounded-xl shadow-lg transition-all">Run Analysis</button>
+                    </div>
+                </section>
+                <div class="grid grid-cols-2 gap-4 text-center">
+                    <div class="glass p-4 rounded-xl"><p class="text-xs text-slate-400">Alerts</p><p id="alertCount" class="text-3xl font-bold text-red-500">0</p></div>
+                    <div class="glass p-4 rounded-xl"><p class="text-xs text-slate-400">Status</p><p id="statusText" class="text-sm font-bold text-emerald-500 mt-2">Ready</p></div>
+                </div>
+            </div>
+
+            <div class="lg:col-span-8 space-y-6">
+                <div class="glass rounded-2xl overflow-hidden aspect-video bg-black flex items-center justify-center relative">
+                    <img id="processedFrame" class="w-full h-full object-contain hidden">
+                    <i id="placeholder" class="fas fa-video-slash text-6xl text-slate-800"></i>
+                </div>
+                <div class="glass rounded-2xl overflow-hidden h-[250px] flex flex-col">
+                    <div id="logs" class="p-4 overflow-y-auto font-mono text-[11px] space-y-1 flex-1 bg-black/30"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.getElementById('videoInput').onchange = e => document.getElementById('fileName').innerText = e.target.files[0].name;
+        let alertCounter = 0, history = [];
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playBeep() {
+            const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.frequency.value = 800; gain.gain.value = 0.1;
+            osc.start(); osc.stop(audioCtx.currentTime + 0.15);
+        }
+
+        function downloadLogs() {
+            if (history.length === 0) return alert("No history to download yet!");
+            const blob = new Blob([history.join('\n')], { type: 'text/plain' });
+            const url = window.URL.createObjectURL(blob), a = document.createElement('a');
+            a.href = url; a.download = `alert_history_${new Date().getTime()}.txt`;
+            a.click();
+        }
+
+        async function startAnalysis() {
+            const file = document.getElementById('videoInput').files[0], threshold = document.getElementById('threshold').value;
+            if (!file) return alert("Select video!");
+            
+            alertCounter = 0; history = [];
+            document.getElementById('alertCount').innerText = "0";
+            document.getElementById('logs').innerHTML = '';
+            
+            const formData = new FormData(); formData.append('file', file);
+            try {
+                const res = await fetch('/upload', { method: 'POST', body: formData });
+                if (res.ok) {
+                    const ws = new WebSocket(`ws://${window.location.host}/ws/alerts/${threshold}`);
+                    ws.onmessage = e => {
+                        const data = JSON.parse(e.data);
+                        document.getElementById('processedFrame').src = "data:image/jpeg;base64," + data.image;
+                        document.getElementById('processedFrame').classList.remove('hidden');
+                        document.getElementById('placeholder').classList.add('hidden');
+
+                        const logRow = document.createElement('p'), time = new Date().toLocaleTimeString();
+                        if (data.is_alert) {
+                            alertCounter++; playBeep();
+                            document.getElementById('alertCount').innerText = alertCounter;
+                            logRow.className = "text-red-400 font-bold px-2";
+                            history.push(`[${time}] VIOLATION: ${data.log}`);
+                        } else { logRow.className = "text-emerald-500 opacity-60 px-2"; }
+                        logRow.innerText = `[${time}] > ${data.log}`;
+                        document.getElementById('logs').prepend(logRow);
+                    };
+                }
+            } catch (err) { console.error(err); }
+        }
+    </script>
+</body>
+</html>
